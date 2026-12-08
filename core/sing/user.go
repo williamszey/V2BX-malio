@@ -167,3 +167,10 @@ func (b *Sing) DelUsers(users []panel.UserInfo, tag string, info *panel.NodeInfo
 	}
 	return nil
 }
+
+func (b *Sing) SnapshotUserTraffic(tag, uuid string) (int64, int64, func()) {
+	if value, ok := b.hookServer.counter.Load(tag); ok {
+		return value.(*counter.TrafficCounter).Snapshot(uuid)
+	}
+	return 0, 0, func() {}
+}

@@ -43,6 +43,20 @@ func (c *TrafficCounter) GetDownCount(id string) int64 {
 	return 0
 }
 
+// Snapshot defers removal of the captured bytes until the report is durable.
+func (c *TrafficCounter) Snapshot(id string) (up, down int64, accept func()) {
+	value, ok := c.counters.Load(id)
+	if !ok {
+		return 0, 0, func() {}
+	}
+	storage := value.(*TrafficStorage)
+	up, down = storage.UpCounter.Load(), storage.DownCounter.Load()
+	return up, down, func() {
+		storage.UpCounter.Add(-up)
+		storage.DownCounter.Add(-down)
+	}
+}
+
 func (c *TrafficCounter) Len() int {
 	length := 0
 	c.counters.Range(func(_, _ interface{}) bool {

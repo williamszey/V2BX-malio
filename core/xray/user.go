@@ -104,3 +104,23 @@ func (c *Xray) AddUsers(p *vCore.AddUsersParams) (added int, err error) {
 	}
 	return len(users), nil
 }
+
+func (c *Xray) SnapshotUserTraffic(tag, uuid string) (up, down int64, accept func()) {
+	prefix := "user>>>" + format.UserTag(tag, uuid) + ">>>traffic>>>"
+	upCounter := c.shm.GetCounter(prefix + "uplink")
+	downCounter := c.shm.GetCounter(prefix + "downlink")
+	if upCounter != nil {
+		up = upCounter.Value()
+	}
+	if downCounter != nil {
+		down = downCounter.Value()
+	}
+	return up, down, func() {
+		if upCounter != nil {
+			upCounter.Add(-up)
+		}
+		if downCounter != nil {
+			downCounter.Add(-down)
+		}
+	}
+}

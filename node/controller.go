@@ -1,11 +1,14 @@
 package node
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/InazumaV/V2bX/api/panel"
 	"github.com/InazumaV/V2bX/common/task"
+	"github.com/InazumaV/V2bX/common/trafficoutbox"
 	"github.com/InazumaV/V2bX/conf"
 	vCore "github.com/InazumaV/V2bX/core"
 	"github.com/InazumaV/V2bX/limiter"
@@ -13,6 +16,7 @@ import (
 )
 
 type Controller struct {
+	trafficQueue              *trafficoutbox.Queue[panel.UserTraffic]
 	server                    vCore.Core
 	apiClient                 *panel.Client
 	tag                       string
@@ -35,6 +39,15 @@ func NewController(server vCore.Core, api *panel.Client, config *conf.Options) *
 		server:    server,
 		Options:   config,
 		apiClient: api,
+	}
+	if api.SupportsTrafficBatches() && !config.LegacyTrafficReporting {
+		root := config.TrafficBatchDir
+		if root == "" {
+			root = "/var/lib/V2bX/traffic-batches"
+		}
+		panelID := sha256.Sum256([]byte(api.APIHost))
+		dir := filepath.Join(root, fmt.Sprintf("%x-%d", panelID[:8], api.NodeId))
+		controller.trafficQueue = trafficoutbox.New[panel.UserTraffic](dir)
 	}
 	return controller
 }

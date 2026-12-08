@@ -7,6 +7,23 @@ plain='\033[0m'
 
 cur_dir=$(pwd)
 
+unpack_v2bx_bundle() {
+    local archive=$1 destination=$2
+    unzip -q "$archive" -d "$destination" || return 1
+    [[ -f "$destination/V2bX" && -s "$destination/V2bX" ]] || return 1
+    chmod +x "$destination/V2bX"
+}
+
+# Exercise the release layout locally without installing packages, changing services or touching /etc.
+if [[ ${1:-} == --verify-bundle ]]; then
+    if [[ $# != 3 || ! -f "$2" || ! -d "$3" || -n $(ls -A "$3") ]]; then
+        echo '用法: bash install.sh --verify-bundle <发布 ZIP> <空的测试目录>' >&2
+        exit 2
+    fi
+    unpack_v2bx_bundle "$2" "$3"
+    exit $?
+fi
+
 # check root
 [[ $EUID -ne 0 ]] && echo -e "${red}错误：${plain} 必须使用root用户运行此脚本！\n" && exit 1
 
@@ -124,40 +141,42 @@ check_status() {
 }
 
 install_V2bX() {
-    if [[ -e /usr/local/V2bX/ ]]; then
-        rm -rf /usr/local/V2bX/
-    fi
-
-    mkdir /usr/local/V2bX/ -p
-    cd /usr/local/V2bX/
-
-    if  [ $# == 0 ] ;then
-        # 使用williamszey的V2BX-malio仓库
-        last_version=$(curl -Ls "https://api.github.com/repos/williamszey/V2BX-malio/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-        if [[ ! -n "$last_version" ]]; then
-            echo -e "${red}检测 V2bX-malio 版本失败，可能是超出 Github API 限制，请稍后再试，或手动指定 V2bX 版本安装${plain}"
-            exit 1
-        fi
-        echo -e "检测到 V2bX-malio 最新版本：${last_version}，开始安装"
-        wget -q -N --no-check-certificate -O /usr/local/V2bX/V2bX-linux.zip https://github.com/williamszey/V2BX-malio/releases/download/${last_version}/V2bX-linux-${arch}.zip
-        if [[ $? -ne 0 ]]; then
-            echo -e "${red}下载 V2bX-malio 失败，请确保你的服务器能够下载 Github 的文件${plain}"
-            exit 1
+    local release_dir last_version url
+    release_dir=$(mktemp -d) || return 1
+    if [[ $# == 0 ]]; then
+        last_version=$(curl -fsSL "https://api.github.com/repos/williamszey/V2BX-malio/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+        if [[ -z "$last_version" ]]; then
+            echo -e "${red}无法读取 V2bX-malio 发布版本，请稍后重试或指定版本。${plain}"
+            rm -rf -- "$release_dir"
+            return 1
         fi
     else
         last_version=$1
-        url="https://github.com/williamszey/V2BX-malio/releases/download/${last_version}/V2bX-linux-${arch}.zip"
-        echo -e "开始安装 V2bX-malio $1"
-        wget -q -N --no-check-certificate -O /usr/local/V2bX/V2bX-linux.zip ${url}
-        if [[ $? -ne 0 ]]; then
-            echo -e "${red}下载 V2bX-malio $1 失败，请确保此版本存在${plain}"
-            exit 1
-        fi
     fi
+    url="https://github.com/williamszey/V2BX-malio/releases/download/${last_version}/V2bX-linux-${arch}.zip"
+    echo -e "${green}准备安装 V2bX-malio ${last_version}${plain}"
+    if ! curl -fsSL --retry 2 "$url" -o "$release_dir/bundle.zip" ||
+       ! unpack_v2bx_bundle "$release_dir/bundle.zip" "$release_dir/release"; then
+        echo -e "${red}未能下载或解包 V2bX-malio ${last_version}。${plain}"
+        rm -rf -- "$release_dir"
+        return 1
+    fi
+    local staged_binary
+    if ! mkdir -p /usr/local/V2bX ||
+       ! staged_binary=$(mktemp /usr/local/V2bX/.V2bX.XXXXXX); then
+        rm -rf -- "$release_dir"
+        return 1
+    fi
+    if ! install -m 755 "$release_dir/release/V2bX" "$staged_binary" ||
+       ! rm -- "$release_dir/release/V2bX" ||
+       ! cp -R "$release_dir/release/." /usr/local/V2bX/ ||
+       ! mv -f -- "$staged_binary" /usr/local/V2bX/V2bX; then
+        rm -f -- "$staged_binary"
+        rm -rf -- "$release_dir"
+        return 1
+    fi
+    cd "$release_dir/release" || return 1
 
-    unzip V2bX-linux.zip
-    rm V2bX-linux.zip -f
-    chmod +x V2bX
     mkdir /etc/V2bX/ -p
     cp geoip.dat /etc/V2bX/
     cp geosite.dat /etc/V2bX/
@@ -233,7 +252,8 @@ EOF
         ln -s /usr/bin/V2bX /usr/bin/v2bx
         chmod +x /usr/bin/v2bx
     fi
-    cd $cur_dir
+    cd "$cur_dir" || return 1
+    rm -rf -- "$release_dir"
     rm -f install.sh
     echo -e ""
     echo "V2bX 管理脚本使用方法 (兼容使用V2bX执行，大小写不敏感): "
@@ -268,4 +288,8 @@ EOF
 
 echo -e "${green}开始安装${plain}"
 install_base
-install_V2bX $1
+if [[ $# -eq 0 ]]; then
+    install_V2bX
+else
+    install_V2bX "$1"
+fi

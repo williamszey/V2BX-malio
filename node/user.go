@@ -14,12 +14,28 @@ func (c *Controller) reportUserTrafficTask() (err error) {
 	userTraffic := make([]panel.UserTraffic, 0)
 	totalUp := int64(0)
 	totalDown := int64(0)
+	var accepted []func()
 
 	for i := range c.userList {
-		up, down := c.server.GetUserTraffic(c.tag, c.userList[i].Uuid, true)
+		user := c.userList[i]
+		var up, down int64
+		if c.trafficQueue == nil {
+			up, down = c.server.GetUserTraffic(c.tag, user.Uuid, true)
+		} else {
+			var accept func()
+			up, down, accept = c.server.SnapshotUserTraffic(c.tag, user.Uuid)
+			if up > 0 || down > 0 {
+				accepted = append(accepted, func() {
+					accept()
+					if c.LimitConfig.EnableDynamicSpeedLimit {
+						c.traffic[user.Uuid] += up + down
+					}
+				})
+			}
+		}
 		if up > 0 || down > 0 {
-			if c.LimitConfig.EnableDynamicSpeedLimit {
-				c.traffic[c.userList[i].Uuid] += up + down
+			if c.trafficQueue == nil && c.LimitConfig.EnableDynamicSpeedLimit {
+				c.traffic[user.Uuid] += up + down
 			}
 			userTraffic = append(userTraffic, panel.UserTraffic{
 				UID:      (c.userList)[i].Id,
@@ -40,7 +56,18 @@ func (c *Controller) reportUserTrafficTask() (err error) {
 			}).Info("用户流量统计")
 		}
 	}
-	if len(userTraffic) > 0 {
+	if c.trafficQueue != nil {
+		if err := c.trafficQueue.Save(userTraffic); err != nil {
+			log.WithError(err).WithField("tag", c.tag).Error("Cannot queue traffic; counters retained")
+		} else {
+			for _, accept := range accepted {
+				accept()
+			}
+		}
+		if err := c.trafficQueue.Flush(c.apiClient.ReportTrafficBatch); err != nil {
+			log.WithError(err).WithField("tag", c.tag).Warn("Traffic batch stays queued")
+		}
+	} else if len(userTraffic) > 0 {
 		// 上报前的汇总调试信息
 		log.WithFields(log.Fields{
 			"tag":                  c.tag,

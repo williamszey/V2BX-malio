@@ -68,3 +68,12 @@ func (h *Hysteria2) GetUserTraffic(tag string, uuid string, reset bool) (up int6
 	}
 	return 0, 0
 }
+
+func (h *Hysteria2) SnapshotUserTraffic(tag, uuid string) (int64, int64, func()) {
+	if node, ok := h.Hy2nodes[tag]; ok {
+		if value, ok := node.TrafficLogger.(*HookServer).Counter.Load(tag); ok {
+			return value.(*counter.TrafficCounter).Snapshot(uuid)
+		}
+	}
+	return 0, 0, func() {}
+}

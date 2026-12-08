@@ -104,6 +104,8 @@ func (n *NodeConfig) UnmarshalJSON(data []byte) (err error) {
 }
 
 type Options struct {
+	TrafficBatchDir        string          `json:"TrafficBatchDir"`
+	LegacyTrafficReporting bool            `json:"LegacyTrafficReporting"`
 	Name                   string          `json:"Name"`
 	Core                   string          `json:"Core"`
 	CoreName               string          `json:"CoreName"`

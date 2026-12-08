@@ -136,6 +136,13 @@ func (s *Selector) GetUserTraffic(tag, uuid string, reset bool) (up int64, down 
 	return t.(Core).GetUserTraffic(tag, uuid, reset)
 }
 
+func (s *Selector) SnapshotUserTraffic(tag, uuid string) (int64, int64, func()) {
+	if selected, ok := s.nodes.Load(tag); ok {
+		return selected.(Core).SnapshotUserTraffic(tag, uuid)
+	}
+	return 0, 0, func() {}
+}
+
 func (s *Selector) DelUsers(users []panel.UserInfo, tag string, info *panel.NodeInfo) error {
 	t, e := s.nodes.Load(tag)
 	if !e {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -311,7 +312,7 @@ func (c *SSPanelClient) createVlessNode(node *NodeInfo, host string, params map[
 		if dest == "" {
 			dest = serverName
 		}
-		
+
 		destParts := strings.Split(dest, ":")
 		destHost := destParts[0]
 		destPort := "443"
@@ -600,6 +601,10 @@ func (c *SSPanelClient) GetUserAlive() (map[int]int, error) {
 
 // ReportUserTraffic reports user traffic to SSPanel
 func (c *SSPanelClient) ReportUserTraffic(userTraffic []UserTraffic) error {
+	return c.reportUserTraffic(userTraffic, "")
+}
+
+func (c *SSPanelClient) reportUserTraffic(userTraffic []UserTraffic, batchID string) error {
 	if len(userTraffic) == 0 {
 		return nil
 	}
@@ -632,8 +637,9 @@ func (c *SSPanelClient) ReportUserTraffic(userTraffic []UserTraffic) error {
 	}
 
 	// Wrap in data parameter as expected by SSPanel
-	requestData := map[string]interface{}{
-		"data": trafficData,
+	requestData := map[string]interface{}{"data": trafficData}
+	if batchID != "" {
+		requestData["batch_id"] = batchID
 	}
 
 	// 上报前的最终统计信息
@@ -655,6 +661,18 @@ func (c *SSPanelClient) ReportUserTraffic(userTraffic []UserTraffic) error {
 		ForceContentType("application/json").
 		Post(path)
 
+	if err != nil {
+		return err
+	}
+	if batchID != "" {
+		var result struct {
+			Ret int `json:"ret"`
+		}
+		if r.StatusCode() != http.StatusOK || json.Unmarshal(r.Body(), &result) != nil || result.Ret != 1 {
+			return fmt.Errorf("traffic batch %s not acknowledged (HTTP %d)", batchID, r.StatusCode())
+		}
+		return nil
+	}
 	err = c.checkResponse(r, path, err)
 	if err != nil {
 		logrus.WithFields(logrus.Fields{
@@ -695,7 +713,7 @@ func (c *SSPanelClient) ReportNodeOnlineUsers(data *map[int][]string) error {
 			"ip_count": len(ips),
 			"ips":      ips,
 		}).Debug("处理用户在线IP")
-		
+
 		for _, ip := range ips {
 			aliveData = append(aliveData, map[string]interface{}{
 				"ip":      ip,
@@ -923,7 +941,7 @@ func (c *SSPanelClient) createAnyTlsNode(node *NodeInfo, host string, params map
 	// Parse padding_scheme if present
 	if paddingSchemeStr := params["padding_scheme"]; paddingSchemeStr != "" {
 		logrus.Infof("原始padding_scheme字符串(URL编码): '%s'", paddingSchemeStr)
-		
+
 		// URL decode the padding_scheme string first
 		decodedStr, err := url.QueryUnescape(paddingSchemeStr)
 		if err != nil {
@@ -931,7 +949,7 @@ func (c *SSPanelClient) createAnyTlsNode(node *NodeInfo, host string, params map
 			decodedStr = paddingSchemeStr // fallback to original
 		}
 		logrus.Infof("URL解码后的padding_scheme: '%s'", decodedStr)
-		
+
 		// padding_scheme is a JSON array string like: ["stop=8","0=30-30","1=100-400"]
 		var paddingScheme []string
 		if err := json.Unmarshal([]byte(decodedStr), &paddingScheme); err != nil {
@@ -983,10 +1001,10 @@ func (c *SSPanelClient) createAnyTlsNode(node *NodeInfo, host string, params map
 
 	node.AnyTls = anyTlsNode
 	node.Security = Tls // AnyTLS requires TLS
-	
+
 	logrus.Infof("AnyTLS节点创建完成: host=%s, port=%d, server_name=%s",
 		anyTlsNode.Host, anyTlsNode.ServerPort, anyTlsNode.ServerName)
 	logrus.Infof("最终节点配置: %+v", anyTlsNode)
-	
+
 	return node
 }

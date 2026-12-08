@@ -132,6 +132,18 @@ func (c *Client) ReportUserTraffic(userTraffic []UserTraffic) error {
 	return nil
 }
 
+// SupportsTrafficBatches distinguishes the SSPanel route from other panel formats.
+func (c *Client) SupportsTrafficBatches() bool {
+	return c.sspanelClient != nil
+}
+
+func (c *Client) ReportTrafficBatch(batchID string, data []UserTraffic) error {
+	if batchID == "" || len(data) == 0 || !c.SupportsTrafficBatches() {
+		return fmt.Errorf("invalid SSPanel traffic batch")
+	}
+	return c.sspanelClient.reportUserTraffic(data, batchID)
+}
+
 func (c *Client) ReportNodeOnlineUsers(data *map[int][]string) error {
 	// Use SSPanel client if available
 	if c.sspanelClient != nil {
