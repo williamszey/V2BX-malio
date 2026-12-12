@@ -338,4 +338,10 @@ require (
 
 //replace github.com/sagernet/sing-box v1.12.0 => ./sing-box_mod
 
-replace github.com/sagernet/sing-box v1.12.0 => github.com/wyx2685/sing-box_mod v1.12.0-beta.17.2
+replace github.com/sagernet/sing-box v1.12.0 => ./third_party/sing-box
+
+replace github.com/apernet/hysteria/core/v2 => ./third_party/hysteria-core
+
+replace github.com/wyx2685/sing-vmess => ./third_party/sing-vmess
+
+replace github.com/anytls/sing-anytls => ./third_party/sing-anytls

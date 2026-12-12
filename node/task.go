@@ -174,13 +174,28 @@ func (c *Controller) nodeInfoMonitor() (err error) {
 		c.limiter.AliveList = newA
 	}
 	// node no changed, check users
-	if len(newU) == 0 {
+	// A 304 returns nil. An explicit empty list revokes everyone.
+	if newU == nil {
 		return nil
 	}
 	deleted, added := compareUserList(c.userList, newU)
-	if len(deleted) > 0 {
-		// have deleted users
-		err = c.server.DelUsers(deleted, c.tag, c.info)
+	revoked := deleted
+	if (c.Options.Core == "hysteria2" || c.server.Type() == "hysteria2") && len(deleted) > 0 && len(added) > 0 {
+		// A speed or device limit change appears as a delete followed by an add.
+		// Keep that user's Hysteria2 session when their authorization still exists.
+		updated := make(map[string]int, len(added))
+		for _, user := range added {
+			updated[user.Uuid] = user.Id
+		}
+		revoked = make([]panel.UserInfo, 0, len(deleted))
+		for _, user := range deleted {
+			if id, exists := updated[user.Uuid]; !exists || id != user.Id {
+				revoked = append(revoked, user)
+			}
+		}
+	}
+	if len(revoked) > 0 {
+		err = c.server.DelUsers(revoked, c.tag, c.info)
 		if err != nil {
 			log.WithFields(log.Fields{
 				"tag": c.tag,

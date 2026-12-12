@@ -1,6 +1,8 @@
 package hy2
 
 import (
+	"sync"
+
 	"github.com/InazumaV/V2bX/conf"
 	vCore "github.com/InazumaV/V2bX/core"
 	"go.uber.org/zap"
@@ -9,9 +11,8 @@ import (
 var _ vCore.Core = (*Hysteria2)(nil)
 
 type Hysteria2 struct {
-	Hy2nodes map[string]Hysteria2node
-	Auth     *V2bX
-	Logger   *zap.Logger
+	nodes  sync.Map
+	Logger *zap.Logger
 }
 
 func init() {
@@ -28,10 +29,6 @@ func New(c *conf.CoreConfig) (vCore.Core, error) {
 		return nil, err
 	}
 	return &Hysteria2{
-		Hy2nodes: make(map[string]Hysteria2node),
-		Auth: &V2bX{
-			usersMap: make(map[string]int),
-		},
 		Logger: log,
 	}, nil
 }
@@ -47,13 +44,12 @@ func (h *Hysteria2) Start() error {
 }
 
 func (h *Hysteria2) Close() error {
-	for _, n := range h.Hy2nodes {
-		err := n.Hy2server.Close()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	var err error
+	h.nodes.Range(func(_, node any) bool {
+		err = node.(*Hysteria2node).Hy2server.Close()
+		return err == nil
+	})
+	return err
 }
 
 func (h *Hysteria2) Type() string {

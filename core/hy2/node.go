@@ -1,11 +1,13 @@
 package hy2
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/InazumaV/V2bX/api/panel"
 	"github.com/InazumaV/V2bX/conf"
 	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/apernet/quic-go"
 	"github.com/spf13/viper"
 	"go.uber.org/zap"
 )
@@ -16,6 +18,7 @@ type Hysteria2node struct {
 	Logger        *zap.Logger
 	EventLogger   server.EventLogger
 	TrafficLogger server.TrafficLogger
+	auth          *V2bX
 }
 
 func (h *Hysteria2) AddNode(tag string, info *panel.NodeInfo, config *conf.Options) error {
@@ -32,7 +35,8 @@ func (h *Hysteria2) AddNode(tag string, info *panel.NodeInfo, config *conf.Optio
 			h.Logger.Fatal("failed to parse server config", zap.Error(err))
 		}
 	}
-	n := Hysteria2node{
+	n := &Hysteria2node{
+		auth:   &V2bX{users: make(map[string]map[quic.Connection]struct{})},
 		Tag:    tag,
 		Logger: h.Logger,
 		EventLogger: &serverLogger{
@@ -49,13 +53,13 @@ func (h *Hysteria2) AddNode(tag string, info *panel.NodeInfo, config *conf.Optio
 	if err != nil {
 		return err
 	}
-	hyconfig.Authenticator = h.Auth
+	hyconfig.Authenticator = n.auth
 	s, err := server.NewServer(hyconfig)
 	if err != nil {
 		return err
 	}
 	n.Hy2server = s
-	h.Hy2nodes[tag] = n
+	h.nodes.Store(tag, n)
 	go func() {
 		if err := s.Serve(); err != nil {
 			if !strings.Contains(err.Error(), "quic: server closed") {
@@ -66,11 +70,22 @@ func (h *Hysteria2) AddNode(tag string, info *panel.NodeInfo, config *conf.Optio
 	return nil
 }
 
+func (h *Hysteria2) node(tag string) *Hysteria2node {
+	node, found := h.nodes.Load(tag)
+	if !found {
+		return nil
+	}
+	return node.(*Hysteria2node)
+}
+
 func (h *Hysteria2) DelNode(tag string) error {
-	err := h.Hy2nodes[tag].Hy2server.Close()
-	if err != nil {
+	node := h.node(tag)
+	if node == nil {
+		return fmt.Errorf("hysteria2 node %q not found", tag)
+	}
+	if err := node.Hy2server.Close(); err != nil {
 		return err
 	}
-	delete(h.Hy2nodes, tag)
+	h.nodes.Delete(tag)
 	return nil
 }
