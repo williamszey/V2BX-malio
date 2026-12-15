@@ -154,3 +154,17 @@ V2bX 会输出详细的日志信息，包括：
 ---
 
 **注意**: 这个版本专门为 SSPanel-UIM 优化，不再支持 V2Board 面板。如需 V2Board 支持，请使用原版 V2bX。
+
+### 专用 Hysteria2 节点的接收缓冲区（可选）
+
+适用于 Linux、systemd 和 Python 3。用 root 执行 `python3 scripts/hy2_rmem.py install`。
+脚本随 V2bX 服务启动，在读取 /etc/V2bX/config.json 并确认所有节点均为 hysteria2 后，
+将主机级 net.core.rmem_default 和 net.core.rmem_max 的下限设为 2 MiB，保留更高的值。
+安装操作不会重启 V2bX。已有主机可用 `systemctl start v2bx-hy2-rmem.service` 立即应用，
+已有套接字保持原值。新建套接字会受系统默认值影响，包括同机其他应用。
+
+可用内存低于 512 MiB 时跳过。应用后每分钟检查一次，连续三次低于 512 MiB、
+单次低于 256 MiB 或 Swap 用量增加超过 128 MiB 时恢复原值，并在
+`/var/lib/v2bx-hy2-rmem/rollback` 留下暂停标记。排查后才可手动移除此标记并重新启动优化服务。
+如需停用，先执行 `systemctl disable --now v2bx-hy2-rmem.service`，
+再执行 `python3 /usr/local/libexec/v2bx-hy2-rmem.py restore`。
