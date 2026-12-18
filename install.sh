@@ -7,6 +7,40 @@ plain='\033[0m'
 
 cur_dir=$(pwd)
 
+# Keep first install and "v2bx generate" on the same audited HY2 template.
+fetch_helpers() (
+    cd "$1" || exit 1
+    local base="https://raw.githubusercontent.com/williamszey/V2bX-script/cc843cf973d2d2e03b505db8d4712d49bd6397c4"
+    local name
+    for name in initconfig.sh V2bX.sh V2bX.service; do
+        curl -fsSL --retry 2 --max-time 45 "$base/$name" -o "$name" || exit 1
+    done
+    sha256sum -c - <<'CHECKSUMS'
+94a9f5e34bef7dfe85093405cdba6a56bfd3d2f00fd8da23479452cc8a9daa70  initconfig.sh
+03e25623d29ecf5ec562b4edf40b313f15004bb5396b24bd4a890ac71f0cd589  V2bX.sh
+e86cf792309dc6132ab13da4256ce60d60ab810d372062164bce337604a254ac  V2bX.service
+CHECKSUMS
+)
+
+# An upgrade preserves config.json. Migrate only the exact legacy wizard output.
+upgrade_stock_hy2() (
+    local file=$1 tmp backup
+    local old=3c387fbe6719bf4cb3b4a8e227ec2dedb20c42324eb5112b53a93328b34d5106
+    local new=058e39574c61b8d3a8ab23812c616cca16f5fb06298865deb2894ee5f8954e40
+    [[ -f "$file" && ! -L "$file" ]] || exit 0
+    printf '%s  %s\n' "$old" "$file" | sha256sum -c - >/dev/null 2>&1 || exit 0
+    tmp=$(mktemp "$file.new.XXXXXX") || exit 1
+    trap 'rm -f -- "$tmp"' EXIT
+    cp -p "$file" "$tmp" || exit 1
+    sed -e '/^    - reject(geosite:cn)$/d' -e '/^    - reject(geoip:cn)$/d' "$file" > "$tmp" || exit 1
+    printf '%s  %s\n' "$new" "$tmp" | sha256sum -c - >/dev/null || exit 1
+    backup=$(mktemp "$file.bak.XXXXXX") || exit 1
+    cp -p "$file" "$backup" || exit 1
+    printf '%s  %s\n' "$old" "$backup" "$old" "$file" | sha256sum -c - >/dev/null || exit 1
+    mv -f "$tmp" "$file" || exit 1
+    echo "已移除旧版 HY2 模板的两条 CN 拒绝规则，原配置已备份到 $backup"
+)
+
 unpack_v2bx_bundle() {
     local archive=$1 destination=$2
     unzip -q "$archive" -d "$destination" || return 1
@@ -161,6 +195,11 @@ install_V2bX() {
         rm -rf -- "$release_dir"
         return 1
     fi
+    if ! fetch_helpers "$release_dir" || ! upgrade_stock_hy2 /etc/V2bX/hy2config.yaml; then
+        echo "配置脚本校验或 HY2 默认配置迁移失败，已停止安装。" >&2
+        rm -rf -- "$release_dir"
+        return 1
+    fi
     local staged_binary
     if ! mkdir -p /usr/local/V2bX ||
        ! staged_binary=$(mktemp /usr/local/V2bX/.V2bX.XXXXXX); then
@@ -203,9 +242,7 @@ EOF
         rc-update add V2bX default
         echo -e "${green}V2bX ${last_version}${plain} 安装完成，已设置开机自启"
     else
-        rm /etc/systemd/system/V2bX.service -f
-        file="https://github.com/williamszey/V2bX-script/raw/master/V2bX.service"
-        wget -q -N --no-check-certificate -O /etc/systemd/system/V2bX.service ${file}
+        install -m 644 "$release_dir/V2bX.service" /etc/systemd/system/V2bX.service || return 1
         systemctl daemon-reload
         systemctl stop V2bX
         systemctl enable V2bX
@@ -246,15 +283,19 @@ EOF
     if [[ ! -f /etc/V2bX/custom_inbound.json ]]; then
         cp custom_inbound.json /etc/V2bX/
     fi
-    curl -o /usr/bin/V2bX -Ls https://raw.githubusercontent.com/williamszey/V2bX-script/master/V2bX.sh
-    chmod +x /usr/bin/V2bX
+    install -m 755 "$release_dir/V2bX.sh" /usr/bin/V2bX || return 1
     if [ ! -L /usr/bin/v2bx ]; then
         ln -s /usr/bin/V2bX /usr/bin/v2bx
         chmod +x /usr/bin/v2bx
     fi
+    if [[ $first_install == true ]]; then
+        source "$release_dir/initconfig.sh" || return 1
+    fi
     cd "$cur_dir" || return 1
     rm -rf -- "$release_dir"
-    rm -f install.sh
+    if [[ ${BASH_SOURCE[0]} == install.sh || ${BASH_SOURCE[0]} == ./install.sh ]]; then
+        rm -f install.sh
+    fi
     echo -e ""
     echo "V2bX 管理脚本使用方法 (兼容使用V2bX执行，大小写不敏感): "
     echo "------------------------------------------"
@@ -278,9 +319,6 @@ EOF
     if [[ $first_install == true ]]; then
         read -rp "检测到你为第一次安装V2bX,是否自动直接生成配置文件？(y/n): " if_generate
         if [[ $if_generate == [Yy] ]]; then
-            curl -o ./initconfig.sh -Ls https://raw.githubusercontent.com/williamszey/V2bX-script/master/initconfig.sh
-            source initconfig.sh
-            rm initconfig.sh -f
             generate_config_file
         fi
     fi
